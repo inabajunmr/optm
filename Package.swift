@@ -1,0 +1,22 @@
+// swift-tools-version: 5.10
+
+import PackageDescription
+
+let package = Package(
+    name: "TBTMiniEditor",
+    platforms: [
+        .macOS(.v13)
+    ],
+    products: [
+        .executable(name: "TBTMiniEditor", targets: ["TBTMiniEditor"])
+    ],
+    targets: [
+        .executableTarget(
+            name: "TBTMiniEditor",
+            linkerSettings: [
+                .linkedFramework("AppKit"),
+                .linkedFramework("Carbon")
+            ]
+        )
+    ]
+)
