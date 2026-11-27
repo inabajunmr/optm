@@ -1,6 +1,6 @@
 # TBT Mini Editor
 
-macOS の常駐ミニテキストエディタです。起動中はメニューバーに `TBT` が残り、`Option+M` で今の画面の上にエディタを表示します。
+macOS の常駐ミニテキストエディタです。起動中はメニューバーに `TBT` が残り、`Option+M` でエディタを表示します。ヘッダをドラッグするとウィンドウを移動でき、次に表示したときやアプリを再起動したときに位置が復元されます。
 
 テキストはプロセスのメモリ上にだけ残ります。ウィンドウを閉じたり `Option+M` で隠したりしても内容は残りますが、アプリを終了すると消えます。
 
@@ -34,3 +34,5 @@ open ".build/TBT Mini Editor.app"
 - `Command+X` / `Command+C` / `Command+V`: Cut / Copy / Paste
 - `Command+A`: Select All
 - `Command+F`, `Command+G`, `Shift+Command+G`: Find / Find Next / Find Previous
+
+Find/Replace バーはマッチ箇所をすべて薄くハイライトし、現在のマッチを濃く表示します。`Regex` をオンにすると、検索語を正規表現として扱います。正規表現は行単位で評価されるため、`.` や `.*` は改行をまたぎません。置換欄では `$1`, `$2` のようなキャプチャ参照も使えます。

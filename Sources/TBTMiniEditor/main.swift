@@ -22,6 +22,18 @@ private final class OverlayPanel: NSPanel {
     }
 }
 
+private final class WindowHeaderView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        super.hitTest(point) == nil ? nil : self
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.performDrag(with: event)
+    }
+}
+
 private final class WrappingTextView: NSTextView {
     private var observedClipView: NSClipView?
     private var isSyncingFrame = false
@@ -129,9 +141,13 @@ private final class WrappingTextView: NSTextView {
     }
 }
 
-private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSSearchFieldDelegate {
+private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSSearchFieldDelegate, NSTextViewDelegate {
     private let windowWidth: CGFloat = 780
     private let windowHeight: CGFloat = 520
+    private let headerHeight: CGFloat = 30
+    private let windowPositionKey = "editorWindowTopLeft"
+    private let matchHighlightColor = NSColor(calibratedRed: 1.0, green: 0.88, blue: 0.22, alpha: 0.42)
+    private let activeMatchHighlightColor = NSColor(calibratedRed: 1.0, green: 0.62, blue: 0.08, alpha: 0.72)
 
     let panel: OverlayPanel
     let textView: WrappingTextView
@@ -139,6 +155,7 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
     private let findBar = NSView()
     private let findField = NSSearchField()
     private let replaceField = NSTextField()
+    private let regexButton = NSButton(checkboxWithTitle: "Regex", target: nil, action: nil)
     private var findBarHeightConstraint: NSLayoutConstraint?
     private var incrementalSearchAnchor = 0
 
@@ -172,7 +189,7 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
     }
 
     func toggle() {
-        if panel.isVisible && NSApp.isActive {
+        if panel.isVisible {
             hide()
         } else {
             show()
@@ -184,14 +201,27 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
         return false
     }
 
+    func windowDidMove(_ notification: Notification) {
+        guard panel.isVisible else {
+            return
+        }
+
+        let frame = panel.frame
+        let topLeft = NSPoint(x: frame.minX, y: frame.maxY)
+        UserDefaults.standard.set(NSStringFromPoint(topLeft), forKey: windowPositionKey)
+    }
+
     private func configureWindow() {
+        panel.title = appName
         panel.isReleasedWhenClosed = false
         panel.delegate = self
         panel.level = .floating
+        panel.hidesOnDeactivate = false
         panel.backgroundColor = NSColor.clear
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.hasShadow = true
-        panel.isMovableByWindowBackground = true
+        panel.isMovable = true
+        panel.isMovableByWindowBackground = false
         panel.isOpaque = false
         panel.minSize = NSSize(width: 420, height: 260)
     }
@@ -201,6 +231,7 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
         let editorTextColor = NSColor(calibratedWhite: 0.08, alpha: 1.0)
         let editorFont = NSFont.monospacedSystemFont(ofSize: 15, weight: .regular)
         let textInset: CGFloat = 12
+        let editorHeight = windowHeight - headerHeight
         let paragraphStyle = NSMutableParagraphStyle()
         paragraphStyle.lineBreakMode = .byCharWrapping
 
@@ -214,7 +245,7 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
 
         textView.frame = NSRect(
             origin: .zero,
-            size: NSSize(width: windowWidth, height: windowHeight)
+            size: NSSize(width: windowWidth, height: editorHeight)
         )
         textView.translatesAutoresizingMaskIntoConstraints = true
         textView.autoresizingMask = [.width]
@@ -247,17 +278,29 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
             width: windowWidth - (textInset * 2),
             height: CGFloat.greatestFiniteMagnitude
         )
-        textView.minSize = NSSize(width: 0, height: windowHeight)
+        textView.minSize = NSSize(width: 0, height: editorHeight)
         textView.maxSize = NSSize(
             width: CGFloat.greatestFiniteMagnitude,
             height: CGFloat.greatestFiniteMagnitude
         )
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
+        textView.delegate = self
 
         scrollView.documentView = textView
 
         configureFindBar()
+
+        let headerView = WindowHeaderView()
+        headerView.translatesAutoresizingMaskIntoConstraints = false
+        headerView.wantsLayer = true
+        headerView.layer?.backgroundColor = NSColor(calibratedWhite: 0.93, alpha: 1.0).cgColor
+
+        let titleLabel = NSTextField(labelWithString: appName)
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
+        titleLabel.textColor = NSColor(calibratedWhite: 0.30, alpha: 1.0)
+        headerView.addSubview(titleLabel)
 
         let contentView = NSView()
         contentView.translatesAutoresizingMaskIntoConstraints = false
@@ -265,6 +308,7 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
         contentView.layer?.backgroundColor = editorBackgroundColor.cgColor
         contentView.layer?.cornerRadius = 14
         contentView.layer?.masksToBounds = true
+        contentView.addSubview(headerView)
         contentView.addSubview(findBar)
         contentView.addSubview(scrollView)
         panel.contentView = contentView
@@ -273,9 +317,15 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
         self.findBarHeightConstraint = findBarHeightConstraint
 
         NSLayoutConstraint.activate([
+            headerView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            headerView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            headerView.topAnchor.constraint(equalTo: contentView.topAnchor),
+            headerView.heightAnchor.constraint(equalToConstant: headerHeight),
+            titleLabel.centerXAnchor.constraint(equalTo: headerView.centerXAnchor),
+            titleLabel.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
             findBar.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             findBar.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            findBar.topAnchor.constraint(equalTo: contentView.topAnchor),
+            findBar.topAnchor.constraint(equalTo: headerView.bottomAnchor),
             findBarHeightConstraint,
             scrollView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
@@ -306,6 +356,12 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
         replaceField.action = #selector(replaceAndFind(_:))
         replaceField.delegate = self
 
+        regexButton.translatesAutoresizingMaskIntoConstraints = false
+        regexButton.target = self
+        regexButton.action = #selector(regexModeChanged(_:))
+        regexButton.controlSize = .small
+        regexButton.font = NSFont.systemFont(ofSize: 12)
+
         let previousButton = compactButton("Prev", #selector(findPrevious(_:)))
         let nextButton = compactButton("Next", #selector(findNext(_:)))
         let replaceButton = compactButton("Replace", #selector(replace(_:)))
@@ -315,6 +371,7 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
         for view in [
             findField,
             replaceField,
+            regexButton,
             previousButton,
             nextButton,
             replaceButton,
@@ -336,7 +393,10 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
             replaceField.widthAnchor.constraint(equalTo: findField.widthAnchor),
             replaceField.heightAnchor.constraint(equalTo: findField.heightAnchor),
 
-            previousButton.leadingAnchor.constraint(equalTo: replaceField.trailingAnchor, constant: 8),
+            regexButton.leadingAnchor.constraint(equalTo: replaceField.trailingAnchor, constant: 8),
+            regexButton.centerYAnchor.constraint(equalTo: findField.centerYAnchor),
+
+            previousButton.leadingAnchor.constraint(equalTo: regexButton.trailingAnchor, constant: 8),
             previousButton.centerYAnchor.constraint(equalTo: findField.centerYAnchor),
 
             nextButton.leadingAnchor.constraint(equalTo: previousButton.trailingAnchor, constant: 6),
@@ -357,6 +417,10 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
             separator.bottomAnchor.constraint(equalTo: findBar.bottomAnchor),
             separator.heightAnchor.constraint(equalToConstant: 1)
         ])
+    }
+
+    private var isRegexEnabled: Bool {
+        regexButton.state == .on
     }
 
     private func compactButton(_ title: String, _ action: Selector) -> NSButton {
@@ -384,11 +448,13 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
         findBar.isHidden = false
         findBarHeightConstraint?.constant = 42
         panel.layoutIfNeeded()
+        refreshFindHighlights()
         panel.makeFirstResponder(findField)
         findField.currentEditor()?.selectAll(nil)
     }
 
     func hideFindReplace() {
+        clearFindHighlights()
         findBarHeightConstraint?.constant = 0
         findBar.isHidden = true
         panel.layoutIfNeeded()
@@ -418,39 +484,38 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
     ) -> Bool {
         let needle = findField.stringValue
         guard !needle.isEmpty else {
+            clearFindHighlights()
             showFindReplace(useSelection: false)
             return false
         }
 
-        let text = textView.string as NSString
+        let source = textView.string
+        let text = source as NSString
         guard text.length > 0 else {
+            clearFindHighlights()
             return false
         }
 
         let selectedRange = textView.selectedRange()
-        var foundRange: NSRange
-
-        if backward {
-            let start = min(fromAnchor ? incrementalSearchAnchor : selectedRange.location, text.length)
-            let searchRange = NSRange(location: 0, length: start)
-            foundRange = text.range(of: needle, options: [.caseInsensitive, .backwards], range: searchRange)
-            if foundRange.location == NSNotFound {
-                let wrapRange = NSRange(location: 0, length: text.length)
-                foundRange = text.range(of: needle, options: [.caseInsensitive, .backwards], range: wrapRange)
-            }
-        } else {
-            let anchoredStart = min(incrementalSearchAnchor, text.length)
-            let selectedStart = min(NSMaxRange(selectedRange), text.length)
-            let start = fromAnchor ? anchoredStart : selectedStart
-            let searchRange = NSRange(location: start, length: text.length - start)
-            foundRange = text.range(of: needle, options: [.caseInsensitive], range: searchRange)
-            if foundRange.location == NSNotFound {
-                let wrapRange = NSRange(location: 0, length: text.length)
-                foundRange = text.range(of: needle, options: [.caseInsensitive], range: wrapRange)
-            }
-        }
+        let foundRange = isRegexEnabled
+            ? regexRange(
+                in: source,
+                length: text.length,
+                selectedRange: selectedRange,
+                backward: backward,
+                fromAnchor: fromAnchor,
+                beepOnFailure: beepOnFailure
+            )
+            : literalRange(
+                for: needle,
+                in: text,
+                selectedRange: selectedRange,
+                backward: backward,
+                fromAnchor: fromAnchor
+            )
 
         guard foundRange.location != NSNotFound else {
+            refreshFindHighlights()
             if beepOnFailure {
                 NSSound.beep()
             }
@@ -459,10 +524,217 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
 
         textView.setSelectedRange(foundRange)
         textView.scrollRangeToVisible(foundRange)
+        refreshFindHighlights()
         if focusTextView {
             panel.makeFirstResponder(textView)
         }
         return true
+    }
+
+    private func literalRange(
+        for needle: String,
+        in text: NSString,
+        selectedRange: NSRange,
+        backward: Bool,
+        fromAnchor: Bool
+    ) -> NSRange {
+        if backward {
+            let start = min(fromAnchor ? incrementalSearchAnchor : selectedRange.location, text.length)
+            let searchRange = NSRange(location: 0, length: start)
+            let foundRange = text.range(of: needle, options: [.caseInsensitive, .backwards], range: searchRange)
+            if foundRange.location != NSNotFound {
+                return foundRange
+            }
+
+            let wrapRange = NSRange(location: 0, length: text.length)
+            return text.range(of: needle, options: [.caseInsensitive, .backwards], range: wrapRange)
+        }
+
+        let anchoredStart = min(incrementalSearchAnchor, text.length)
+        let selectedStart = min(NSMaxRange(selectedRange), text.length)
+        let start = fromAnchor ? anchoredStart : selectedStart
+        let searchRange = NSRange(location: start, length: text.length - start)
+        let foundRange = text.range(of: needle, options: [.caseInsensitive], range: searchRange)
+        if foundRange.location != NSNotFound {
+            return foundRange
+        }
+
+        let wrapRange = NSRange(location: 0, length: text.length)
+        return text.range(of: needle, options: [.caseInsensitive], range: wrapRange)
+    }
+
+    private func regexRange(
+        in source: String,
+        length: Int,
+        selectedRange: NSRange,
+        backward: Bool,
+        fromAnchor: Bool,
+        beepOnFailure: Bool
+    ) -> NSRange {
+        guard let regex = regularExpression(beepOnFailure: beepOnFailure) else {
+            return NSRange(location: NSNotFound, length: 0)
+        }
+
+        let text = source as NSString
+        let matches = regexLineMatches(regex, in: source, text: text)
+        guard !matches.isEmpty else {
+            return NSRange(location: NSNotFound, length: 0)
+        }
+
+        if backward {
+            let start = min(fromAnchor ? incrementalSearchAnchor : selectedRange.location, length)
+            if let range = matches.last(where: { $0.range.location < start })?.range {
+                return range
+            }
+
+            return matches.last?.range ?? NSRange(location: NSNotFound, length: 0)
+        }
+
+        let anchoredStart = min(incrementalSearchAnchor, length)
+        let selectedStart = min(NSMaxRange(selectedRange), length)
+        let start = fromAnchor ? anchoredStart : selectedStart
+        if let range = matches.first(where: { $0.range.location >= start })?.range {
+            return range
+        }
+
+        return matches.first?.range ?? NSRange(location: NSNotFound, length: 0)
+    }
+
+    private func regularExpression(beepOnFailure: Bool = true) -> NSRegularExpression? {
+        do {
+            return try NSRegularExpression(
+                pattern: findField.stringValue,
+                options: [.caseInsensitive, .anchorsMatchLines]
+            )
+        } catch {
+            if beepOnFailure {
+                NSSound.beep()
+            }
+            return nil
+        }
+    }
+
+    private func regexLineMatches(
+        _ regex: NSRegularExpression,
+        in source: String,
+        text: NSString
+    ) -> [NSTextCheckingResult] {
+        lineContentRanges(in: text).flatMap { lineRange in
+            regex.matches(in: source, range: lineRange)
+        }
+    }
+
+    private func lineContentRanges(in text: NSString) -> [NSRange] {
+        guard text.length > 0 else {
+            return [NSRange(location: 0, length: 0)]
+        }
+
+        var ranges: [NSRange] = []
+        var location = 0
+
+        while location < text.length {
+            var lineStart = 0
+            var lineEnd = 0
+            var contentsEnd = 0
+
+            text.getLineStart(
+                &lineStart,
+                end: &lineEnd,
+                contentsEnd: &contentsEnd,
+                for: NSRange(location: location, length: 0)
+            )
+
+            ranges.append(NSRange(location: lineStart, length: contentsEnd - lineStart))
+            location = max(lineEnd, location + 1)
+        }
+
+        let lastCharacterRange = NSRange(location: text.length - 1, length: 1)
+        if text.substring(with: lastCharacterRange).rangeOfCharacter(from: .newlines) != nil {
+            ranges.append(NSRange(location: text.length, length: 0))
+        }
+
+        return ranges
+    }
+
+    private func allFindMatchRanges(beepOnInvalidRegex: Bool = false) -> [NSRange]? {
+        let needle = findField.stringValue
+        guard !needle.isEmpty else {
+            return []
+        }
+
+        let source = textView.string
+        let text = source as NSString
+        guard text.length > 0 else {
+            return []
+        }
+
+        if isRegexEnabled {
+            guard let regex = regularExpression(beepOnFailure: beepOnInvalidRegex) else {
+                return nil
+            }
+
+            return regexLineMatches(regex, in: source, text: text)
+                .map(\.range)
+                .filter { $0.location != NSNotFound && $0.length > 0 }
+        }
+
+        return literalRanges(for: needle, in: text)
+    }
+
+    private func literalRanges(for needle: String, in text: NSString) -> [NSRange] {
+        var ranges: [NSRange] = []
+        var searchStart = 0
+
+        while searchStart < text.length {
+            let searchRange = NSRange(location: searchStart, length: text.length - searchStart)
+            let foundRange = text.range(of: needle, options: [.caseInsensitive], range: searchRange)
+            guard foundRange.location != NSNotFound else {
+                break
+            }
+
+            ranges.append(foundRange)
+            searchStart = max(NSMaxRange(foundRange), foundRange.location + 1)
+        }
+
+        return ranges
+    }
+
+    private func refreshFindHighlights() {
+        clearFindHighlights()
+
+        guard !findBar.isHidden,
+              let ranges = allFindMatchRanges(),
+              let layoutManager = textView.layoutManager else {
+            return
+        }
+
+        let selectedRange = textView.selectedRange()
+        let activeRange = ranges.first { $0 == selectedRange }
+
+        for range in ranges {
+            layoutManager.addTemporaryAttribute(
+                .backgroundColor,
+                value: matchHighlightColor,
+                forCharacterRange: range
+            )
+        }
+
+        if let activeRange {
+            layoutManager.addTemporaryAttribute(
+                .backgroundColor,
+                value: activeMatchHighlightColor,
+                forCharacterRange: activeRange
+            )
+        }
+    }
+
+    private func clearFindHighlights() {
+        guard let layoutManager = textView.layoutManager else {
+            return
+        }
+
+        let fullRange = NSRange(location: 0, length: (textView.string as NSString).length)
+        layoutManager.removeTemporaryAttribute(.backgroundColor, forCharacterRange: fullRange)
     }
 
     @objc func findNext(_ sender: Any?) {
@@ -481,6 +753,10 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
 
     @objc private func findNextFromField(_ sender: Any?) {
         findNextMatch(focusTextView: false)
+    }
+
+    @objc private func regexModeChanged(_ sender: Any?) {
+        _ = findNextMatch(fromAnchor: true, focusTextView: false, beepOnFailure: true)
     }
 
     @objc func replace(_ sender: Any?) {
@@ -502,6 +778,11 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
         let needle = findField.stringValue
         guard !needle.isEmpty else {
             showFindReplace(useSelection: false)
+            return
+        }
+
+        if isRegexEnabled {
+            replaceAllRegex()
             return
         }
 
@@ -533,7 +814,42 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
             }
             textView.didChangeText()
             textView.setSelectedRange(NSRange(location: 0, length: 0))
+            refreshFindHighlights()
         }
+    }
+
+    private func replaceAllRegex() {
+        guard let regex = regularExpression() else {
+            return
+        }
+
+        let source = textView.string
+        let text = source as NSString
+        let fullRange = NSRange(location: 0, length: text.length)
+        let matches = regexLineMatches(regex, in: source, text: text)
+        guard !matches.isEmpty else {
+            NSSound.beep()
+            return
+        }
+
+        guard textView.shouldChangeText(in: fullRange, replacementString: nil),
+              let storage = textView.textStorage else {
+            return
+        }
+
+        for match in matches.reversed() {
+            let replacement = regex.replacementString(
+                for: match,
+                in: source,
+                offset: 0,
+                template: replaceField.stringValue
+            )
+            storage.replaceCharacters(in: match.range, with: replacement)
+        }
+
+        textView.didChangeText()
+        textView.setSelectedRange(NSRange(location: 0, length: 0))
+        refreshFindHighlights()
     }
 
     @objc private func hideFindReplace(_ sender: Any?) {
@@ -573,12 +889,32 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
             return false
         }
 
-        let selectedText = text.substring(with: selectedRange)
-        guard selectedText.compare(needle, options: [.caseInsensitive]) == .orderedSame else {
-            return false
+        let replacement: String
+        if isRegexEnabled {
+            guard let regex = regularExpression(),
+                  let match = regexLineMatches(
+                    regex,
+                    in: textView.string,
+                    text: text
+                  ).first(where: { $0.range == selectedRange }) else {
+                return false
+            }
+
+            replacement = regex.replacementString(
+                for: match,
+                in: textView.string,
+                offset: 0,
+                template: replaceField.stringValue
+            )
+        } else {
+            let selectedText = text.substring(with: selectedRange)
+            guard selectedText.compare(needle, options: [.caseInsensitive]) == .orderedSame else {
+                return false
+            }
+
+            replacement = replaceField.stringValue
         }
 
-        let replacement = replaceField.stringValue
         guard textView.shouldChangeText(in: selectedRange, replacementString: replacement),
               let storage = textView.textStorage else {
             return false
@@ -587,13 +923,35 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
         storage.replaceCharacters(in: selectedRange, with: replacement)
         textView.didChangeText()
         textView.setSelectedRange(NSRange(location: selectedRange.location, length: replacement.utf16.count))
+        refreshFindHighlights()
         return true
     }
 
+    func textDidChange(_ notification: Notification) {
+        refreshFindHighlights()
+    }
+
+    func textViewDidChangeSelection(_ notification: Notification) {
+        refreshFindHighlights()
+    }
+
     private func positionIfNeeded() {
-        let currentFrame = panel.frame
-        guard currentFrame.origin == .zero || !panel.isVisible else {
+        guard !panel.isVisible else {
             return
+        }
+
+        if let storedPosition = UserDefaults.standard.string(forKey: windowPositionKey) {
+            let topLeft = NSPointFromString(storedPosition)
+            let headerFrame = NSRect(
+                x: topLeft.x,
+                y: topLeft.y - headerHeight,
+                width: panel.frame.width,
+                height: headerHeight
+            )
+            if NSScreen.screens.contains(where: { $0.visibleFrame.intersects(headerFrame) }) {
+                panel.setFrameTopLeftPoint(topLeft)
+                return
+            }
         }
 
         let screen = screenContainingMouse() ?? NSScreen.main ?? NSScreen.screens.first
