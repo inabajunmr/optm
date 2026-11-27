@@ -14,23 +14,165 @@ private func fourCharacterCode(_ string: String) -> OSType {
 }
 
 private final class OverlayPanel: NSPanel {
+    private static let topLeftResizeCursor = makeCornerResizeCursor(isLeft: true)
+    private static let topRightResizeCursor = makeCornerResizeCursor(isLeft: false)
+    private static let topResizeCursor = makeVerticalResizeCursor(isTop: true)
+    private static let bottomResizeCursor = makeVerticalResizeCursor(isTop: false)
+    private static let leftResizeCursor = makeHorizontalResizeCursor(isLeft: true)
+    private static let rightResizeCursor = makeHorizontalResizeCursor(isLeft: false)
+    private let resizeEdgeWidth: CGFloat = 4
+    private let roundedCornerInset: CGFloat = 6
+    private let resizeCornerLength: CGFloat = 16
+    private var resizeTrackingAreas: [NSTrackingArea] = []
+    private var appliedResizeCursor: NSCursor?
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 
     override func cancelOperation(_ sender: Any?) {
         orderOut(sender)
     }
-}
 
-private final class WindowHeaderView: NSView {
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        super.hitTest(point) == nil ? nil : self
+    override func sendEvent(_ event: NSEvent) {
+        let location: NSPoint
+        switch event.type {
+        case .mouseEntered, .mouseExited:
+            guard event.trackingArea?.owner === self else {
+                super.sendEvent(event)
+                return
+            }
+            location = mouseLocationOutsideOfEventStream
+        case .mouseMoved, .cursorUpdate:
+            location = event.locationInWindow
+        default:
+            super.sendEvent(event)
+            return
+        }
+
+        let cursor = isKeyWindow ? resizeCursor(at: location) : nil
+        if cursor == nil, let appliedResizeCursor, NSCursor.current === appliedResizeCursor {
+            NSCursor.arrow.set()
+        }
+
+        super.sendEvent(event)
+        cursor?.set()
+        appliedResizeCursor = cursor
     }
 
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    func updateResizeTrackingAreas() {
+        // The frame view includes the title bar above the editor content.
+        guard let frameView = contentView?.superview else { return }
+        for area in resizeTrackingAreas {
+            frameView.removeTrackingArea(area)
+        }
 
-    override func mouseDown(with event: NSEvent) {
-        window?.performDrag(with: event)
+        let size = resizeCornerLength + resizeEdgeWidth
+        let cornerRects = [-resizeEdgeWidth, frame.width - resizeCornerLength].map { x in
+            NSRect(x: x, y: frame.height - resizeCornerLength, width: size, height: size)
+        }
+        let horizontalEdgeRects = [0, frame.height].map { y in
+            NSRect(
+                x: resizeCornerLength,
+                y: y - resizeEdgeWidth,
+                width: frame.width - 2 * resizeCornerLength,
+                height: 2 * resizeEdgeWidth
+            )
+        }
+        let verticalEdgeRects = [0, frame.width].map { x in
+            NSRect(
+                x: x - resizeEdgeWidth,
+                y: resizeCornerLength,
+                width: 2 * resizeEdgeWidth,
+                height: frame.height - 2 * resizeCornerLength
+            )
+        }
+        resizeTrackingAreas = (cornerRects + horizontalEdgeRects + verticalEdgeRects).map { rect in
+            let area = NSTrackingArea(
+                rect: frameView.convert(rect, from: nil),
+                options: [.activeInKeyWindow, .mouseEnteredAndExited, .cursorUpdate],
+                owner: self,
+                userInfo: nil
+            )
+            frameView.addTrackingArea(area)
+            return area
+        }
+    }
+
+    private func resizeCursor(at location: NSPoint) -> NSCursor? {
+        let top = frame.height - location.y
+        let left = location.x
+        let right = frame.width - location.x
+        let side = min(left, right)
+        let edgeRange = -resizeEdgeWidth...resizeEdgeWidth
+
+        if min(top, location.y) > resizeCornerLength, edgeRange.contains(side) {
+            return left < right ? Self.leftResizeCursor : Self.rightResizeCursor
+        }
+
+        if side > resizeCornerLength {
+            if edgeRange.contains(top) {
+                return Self.topResizeCursor
+            }
+            return edgeRange.contains(location.y) ? Self.bottomResizeCursor : nil
+        }
+
+        let cornerRange = -resizeEdgeWidth...resizeCornerLength
+        guard cornerRange.contains(top), cornerRange.contains(side),
+              min(side, top) <= resizeEdgeWidth || max(side, top) <= roundedCornerInset else {
+            return nil
+        }
+
+        return left < right ? Self.topLeftResizeCursor : Self.topRightResizeCursor
+    }
+
+    private static func makeVerticalResizeCursor(isTop: Bool) -> NSCursor {
+        #if compiler(>=6.0)
+        if #available(macOS 15.0, *) {
+            return .frameResize(position: isTop ? .top : .bottom, directions: .all)
+        }
+        #endif
+
+        return .resizeUpDown
+    }
+
+    private static func makeHorizontalResizeCursor(isLeft: Bool) -> NSCursor {
+        #if compiler(>=6.0)
+        if #available(macOS 15.0, *) {
+            return .frameResize(position: isLeft ? .left : .right, directions: .all)
+        }
+        #endif
+
+        return .resizeLeftRight
+    }
+
+    private static func makeCornerResizeCursor(isLeft: Bool) -> NSCursor {
+        #if compiler(>=6.0)
+        if #available(macOS 15.0, *) {
+            return .frameResize(position: isLeft ? .topLeft : .topRight, directions: .all)
+        }
+        #endif
+
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: !isLeft) { _ in
+            let arrow = NSBezierPath()
+            arrow.move(to: NSPoint(x: 3, y: 9))
+            arrow.line(to: NSPoint(x: 3, y: 15))
+            arrow.line(to: NSPoint(x: 9, y: 15))
+            arrow.move(to: NSPoint(x: 3, y: 15))
+            arrow.line(to: NSPoint(x: 15, y: 3))
+            arrow.move(to: NSPoint(x: 9, y: 3))
+            arrow.line(to: NSPoint(x: 15, y: 3))
+            arrow.line(to: NSPoint(x: 15, y: 9))
+            arrow.lineJoinStyle = .round
+            arrow.lineCapStyle = .round
+            arrow.lineWidth = 4
+            NSColor.white.setStroke()
+            arrow.stroke()
+            arrow.lineWidth = 2
+            NSColor.black.setStroke()
+            arrow.stroke()
+            return true
+        }
+        return NSCursor(image: image, hotSpot: NSPoint(x: 9, y: 9))
     }
 }
 
@@ -144,7 +286,6 @@ private final class WrappingTextView: NSTextView {
 private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSSearchFieldDelegate, NSTextViewDelegate {
     private let windowWidth: CGFloat = 780
     private let windowHeight: CGFloat = 520
-    private let headerHeight: CGFloat = 30
     private let windowPositionKey = "editorWindowTopLeft"
     private let matchHighlightColor = NSColor(calibratedRed: 1.0, green: 0.88, blue: 0.22, alpha: 0.42)
     private let activeMatchHighlightColor = NSColor(calibratedRed: 1.0, green: 0.62, blue: 0.08, alpha: 0.72)
@@ -160,9 +301,11 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
     private var incrementalSearchAnchor = 0
 
     override init() {
+        let style: NSWindow.StyleMask = [.titled, .resizable]
+        let frame = NSRect(x: 0, y: 0, width: windowWidth, height: windowHeight)
         panel = OverlayPanel(
-            contentRect: NSRect(x: 0, y: 0, width: windowWidth, height: windowHeight),
-            styleMask: [.borderless, .resizable],
+            contentRect: OverlayPanel.contentRect(forFrameRect: frame, styleMask: style),
+            styleMask: style,
             backing: .buffered,
             defer: false
         )
@@ -178,9 +321,8 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
     func show() {
         positionIfNeeded()
 
-        panel.makeKeyAndOrderFront(nil)
-        panel.orderFrontRegardless()
         NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(textView)
     }
 
@@ -189,7 +331,7 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
     }
 
     func toggle() {
-        if panel.isVisible {
+        if panel.isVisible && NSApp.isActive {
             hide()
         } else {
             show()
@@ -211,19 +353,26 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
         UserDefaults.standard.set(NSStringFromPoint(topLeft), forKey: windowPositionKey)
     }
 
+    func windowDidResize(_ notification: Notification) {
+        panel.updateResizeTrackingAreas()
+    }
+
     private func configureWindow() {
         panel.title = appName
         panel.isReleasedWhenClosed = false
         panel.delegate = self
         panel.level = .floating
-        panel.hidesOnDeactivate = false
-        panel.backgroundColor = NSColor.clear
+        panel.hidesOnDeactivate = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.hasShadow = true
         panel.isMovable = true
         panel.isMovableByWindowBackground = false
-        panel.isOpaque = false
+        panel.acceptsMouseMovedEvents = true
         panel.minSize = NSSize(width: 420, height: 260)
+
+        for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            panel.standardWindowButton(button)?.isHidden = true
+        }
     }
 
     private func configureEditor() {
@@ -231,7 +380,7 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
         let editorTextColor = NSColor(calibratedWhite: 0.08, alpha: 1.0)
         let editorFont = NSFont.monospacedSystemFont(ofSize: 15, weight: .regular)
         let textInset: CGFloat = 12
-        let editorHeight = windowHeight - headerHeight
+        let editorSize = panel.contentRect(forFrameRect: panel.frame).size
         let paragraphStyle = NSMutableParagraphStyle()
         paragraphStyle.lineBreakMode = .byCharWrapping
 
@@ -243,10 +392,7 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
         scrollView.backgroundColor = editorBackgroundColor
         scrollView.borderType = .noBorder
 
-        textView.frame = NSRect(
-            origin: .zero,
-            size: NSSize(width: windowWidth, height: editorHeight)
-        )
+        textView.frame = NSRect(origin: .zero, size: editorSize)
         textView.translatesAutoresizingMaskIntoConstraints = true
         textView.autoresizingMask = [.width]
         textView.backgroundColor = editorBackgroundColor
@@ -275,10 +421,10 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
         textView.textContainer?.heightTracksTextView = false
         textView.textContainer?.lineBreakMode = .byCharWrapping
         textView.textContainer?.size = NSSize(
-            width: windowWidth - (textInset * 2),
+            width: editorSize.width - (textInset * 2),
             height: CGFloat.greatestFiniteMagnitude
         )
-        textView.minSize = NSSize(width: 0, height: editorHeight)
+        textView.minSize = NSSize(width: 0, height: editorSize.height)
         textView.maxSize = NSSize(
             width: CGFloat.greatestFiniteMagnitude,
             height: CGFloat.greatestFiniteMagnitude
@@ -291,41 +437,22 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
 
         configureFindBar()
 
-        let headerView = WindowHeaderView()
-        headerView.translatesAutoresizingMaskIntoConstraints = false
-        headerView.wantsLayer = true
-        headerView.layer?.backgroundColor = NSColor(calibratedWhite: 0.93, alpha: 1.0).cgColor
-
-        let titleLabel = NSTextField(labelWithString: appName)
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
-        titleLabel.textColor = NSColor(calibratedWhite: 0.30, alpha: 1.0)
-        headerView.addSubview(titleLabel)
-
         let contentView = NSView()
         contentView.translatesAutoresizingMaskIntoConstraints = false
         contentView.wantsLayer = true
         contentView.layer?.backgroundColor = editorBackgroundColor.cgColor
-        contentView.layer?.cornerRadius = 14
-        contentView.layer?.masksToBounds = true
-        contentView.addSubview(headerView)
         contentView.addSubview(findBar)
         contentView.addSubview(scrollView)
         panel.contentView = contentView
+        panel.updateResizeTrackingAreas()
 
         let findBarHeightConstraint = findBar.heightAnchor.constraint(equalToConstant: 0)
         self.findBarHeightConstraint = findBarHeightConstraint
 
         NSLayoutConstraint.activate([
-            headerView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            headerView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            headerView.topAnchor.constraint(equalTo: contentView.topAnchor),
-            headerView.heightAnchor.constraint(equalToConstant: headerHeight),
-            titleLabel.centerXAnchor.constraint(equalTo: headerView.centerXAnchor),
-            titleLabel.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
             findBar.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             findBar.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            findBar.topAnchor.constraint(equalTo: headerView.bottomAnchor),
+            findBar.topAnchor.constraint(equalTo: contentView.topAnchor),
             findBarHeightConstraint,
             scrollView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
@@ -942,10 +1069,12 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
 
         if let storedPosition = UserDefaults.standard.string(forKey: windowPositionKey) {
             let topLeft = NSPointFromString(storedPosition)
+            let frame = panel.frame
+            let headerHeight = frame.maxY - panel.contentRect(forFrameRect: frame).maxY
             let headerFrame = NSRect(
                 x: topLeft.x,
                 y: topLeft.y - headerHeight,
-                width: panel.frame.width,
+                width: frame.width,
                 height: headerHeight
             )
             if NSScreen.screens.contains(where: { $0.visibleFrame.intersects(headerFrame) }) {
