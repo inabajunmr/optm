@@ -25,9 +25,11 @@ private final class OverlayPanel: NSPanel {
     private let resizeCornerLength: CGFloat = 16
     private var resizeTrackingAreas: [NSTrackingArea] = []
     private var appliedResizeCursor: NSCursor?
+    private var titleBarMouseDown: (location: NSPoint, allowsDrag: Bool)?
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+    var isPinned: Bool { !hidesOnDeactivate }
 
     override func cancelOperation(_ sender: Any?) {
         orderOut(sender)
@@ -36,6 +38,38 @@ private final class OverlayPanel: NSPanel {
     override func sendEvent(_ event: NSEvent) {
         let location: NSPoint
         switch event.type {
+        case .leftMouseDown:
+            titleBarMouseDown = nil
+            let location = event.locationInWindow
+            guard isTitleBar(at: location) else {
+                super.sendEvent(event)
+                return
+            }
+
+            titleBarMouseDown = (location, event.clickCount != 2)
+            if !isKeyWindow {
+                makeKeyAndOrderFront(nil)
+            }
+            if event.clickCount == 2 {
+                hidesOnDeactivate.toggle()
+                title = isPinned ? "\(appName) (Pinned)" : appName
+            }
+            return
+        case .leftMouseDragged:
+            guard let mouseDown = titleBarMouseDown else {
+                super.sendEvent(event)
+                return
+            }
+
+            if mouseDown.allowsDrag {
+                let location = event.locationInWindow
+                let pointer = event.window?.convertPoint(toScreen: location) ?? location
+                setFrameOrigin(NSPoint(x: pointer.x - mouseDown.location.x, y: pointer.y - mouseDown.location.y))
+            }
+            return
+        case .leftMouseUp where titleBarMouseDown != nil:
+            titleBarMouseDown = nil
+            return
         case .mouseEntered, .mouseExited:
             guard event.trackingArea?.owner === self else {
                 super.sendEvent(event)
@@ -57,6 +91,13 @@ private final class OverlayPanel: NSPanel {
         super.sendEvent(event)
         cursor?.set()
         appliedResizeCursor = cursor
+    }
+
+    private func isTitleBar(at location: NSPoint) -> Bool {
+        let windowBounds = NSRect(origin: .zero, size: frame.size)
+        return windowBounds.contains(location)
+            && location.y >= contentLayoutRect.maxY
+            && resizeCursor(at: location) == nil
     }
 
     func updateResizeTrackingAreas() {
@@ -331,7 +372,7 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
     }
 
     func toggle() {
-        if panel.isVisible && NSApp.isActive {
+        if panel.isVisible && (panel.isPinned || NSApp.isActive) {
             hide()
         } else {
             show()
@@ -341,6 +382,10 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         hide()
         return false
+    }
+
+    func windowShouldZoom(_ window: NSWindow, toFrame newFrame: NSRect) -> Bool {
+        false
     }
 
     func windowDidMove(_ notification: Notification) {
@@ -365,8 +410,8 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
         panel.hidesOnDeactivate = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.hasShadow = true
-        panel.isMovable = true
-        panel.isMovableByWindowBackground = false
+        // OverlayPanel handles title bar clicks and drags so AppKit cannot also fill the window.
+        panel.isMovable = false
         panel.acceptsMouseMovedEvents = true
         panel.minSize = NSSize(width: 420, height: 260)
 
