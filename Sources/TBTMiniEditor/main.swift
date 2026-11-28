@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import ServiceManagement
 
 private let appName = "TBT Mini Editor"
 
@@ -1257,6 +1258,39 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
 
         configureStatusItem()
         hotKeyController.register()
+        configureLaunchAtLoginIfNeeded()
+    }
+
+    private func configureLaunchAtLoginIfNeeded() {
+        let preferences = UserDefaults.standard
+        let setupKey = "didConfigureLaunchAtLogin"
+        guard Bundle.main.bundleURL.pathExtension == "app",
+              !preferences.bool(forKey: setupKey) else {
+            return
+        }
+
+        let service = SMAppService.mainApp
+        switch service.status {
+        case .notRegistered:
+            do {
+                try service.register()
+            } catch {
+                let status = service.status
+                guard status == .enabled || status == .requiresApproval else {
+                    NSLog("%@ could not register for launch at login: %@", appName, error.localizedDescription)
+                    return
+                }
+            }
+        case .enabled, .requiresApproval:
+            break
+        case .notFound:
+            return
+        @unknown default:
+            return
+        }
+
+        // Remember the setup so removing the login item in System Settings stays in effect.
+        preferences.set(true, forKey: setupKey)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
