@@ -2,7 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 import ServiceManagement
 
-private let appName = "TBT Mini Editor"
+private let appName = "optm"
 
 private func fourCharacterCode(_ string: String) -> OSType {
     precondition(string.utf8.count == 4)
@@ -247,6 +247,61 @@ private final class WrappingTextView: NSTextView {
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         syncTextContainerWidth()
+    }
+
+    override func insertBacktab(_ sender: Any?) {
+        guard isEditable, let storage = textStorage else {
+            super.insertBacktab(sender)
+            return
+        }
+
+        let text = storage.string as NSString
+        let selections = selectedRanges.map(\.rangeValue)
+        let affinity = selectionAffinity
+        var indentation = IndexSet()
+
+        for selection in selections {
+            let lines = text.lineRange(for: selection)
+            text.enumerateSubstrings(in: lines, options: [.byLines, .substringNotRequired]) { _, line, _, _ in
+                guard line.length > 0 else { return }
+
+                let start = line.location
+                if text.character(at: start) == 0x09 {
+                    indentation.insert(start)
+                } else {
+                    let limit = start + min(4, line.length)
+                    var end = start
+                    while end < limit, text.character(at: end) == 0x20 {
+                        end += 1
+                    }
+                    indentation.insert(integersIn: start..<end)
+                }
+            }
+        }
+
+        guard !indentation.isEmpty else { return }
+
+        let ranges = indentation.rangeView.map { NSValue(range: NSRange($0)) }
+        breakUndoCoalescing()
+        guard shouldChangeText(inRanges: ranges, replacementStrings: Array(repeating: "", count: ranges.count)) else {
+            return
+        }
+
+        storage.beginEditing()
+        for range in ranges.reversed() {
+            storage.deleteCharacters(in: range.rangeValue)
+        }
+        storage.endEditing()
+        didChangeText()
+        breakUndoCoalescing()
+
+        let updatedSelections = selections.map { selection in
+            let end = NSMaxRange(selection)
+            let startAfterEdit = selection.location - indentation.count(in: 0..<selection.location)
+            let endAfterEdit = end - indentation.count(in: 0..<end)
+            return NSValue(range: NSRange(location: startAfterEdit, length: endAfterEdit - startAfterEdit))
+        }
+        setSelectedRanges(updatedSelections, affinity: affinity, stillSelecting: false)
     }
 
     private func observeClipViewIfNeeded() {
@@ -873,10 +928,13 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
     }
 
     private func refreshFindHighlights() {
+        guard !findBar.isHidden else {
+            return
+        }
+
         clearFindHighlights()
 
-        guard !findBar.isHidden,
-              let ranges = allFindMatchRanges(),
+        guard let ranges = allFindMatchRanges(),
               let layoutManager = textView.layoutManager else {
             return
         }
@@ -959,36 +1017,20 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
             return
         }
 
-        let text = textView.string as NSString
+        let source = textView.string
+        let text = source as NSString
         let replacement = replaceField.stringValue
-        var ranges: [NSRange] = []
-        var searchStart = 0
-
-        while searchStart < text.length {
-            let searchRange = NSRange(location: searchStart, length: text.length - searchStart)
-            let foundRange = text.range(of: needle, options: [.caseInsensitive], range: searchRange)
-            guard foundRange.location != NSNotFound else {
-                break
-            }
-
-            ranges.append(foundRange)
-            searchStart = max(NSMaxRange(foundRange), foundRange.location + 1)
-        }
-
+        let ranges = literalRanges(for: needle, in: text)
         guard !ranges.isEmpty else {
             NSSound.beep()
             return
         }
 
-        if textView.shouldChangeText(in: NSRange(location: 0, length: text.length), replacementString: nil),
-           let storage = textView.textStorage {
-            for range in ranges.reversed() {
-                storage.replaceCharacters(in: range, with: replacement)
-            }
-            textView.didChangeText()
-            textView.setSelectedRange(NSRange(location: 0, length: 0))
-            refreshFindHighlights()
+        let result = NSMutableString(string: source)
+        for range in ranges.reversed() {
+            result.replaceCharacters(in: range, with: replacement)
         }
+        applyReplaceAll(result as String, originalLength: text.length)
     }
 
     private func replaceAllRegex() {
@@ -998,30 +1040,39 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
 
         let source = textView.string
         let text = source as NSString
-        let fullRange = NSRange(location: 0, length: text.length)
         let matches = regexLineMatches(regex, in: source, text: text)
         guard !matches.isEmpty else {
             NSSound.beep()
             return
         }
 
-        guard textView.shouldChangeText(in: fullRange, replacementString: nil),
-              let storage = textView.textStorage else {
-            return
-        }
-
+        let template = replaceField.stringValue
+        let result = NSMutableString(string: source)
         for match in matches.reversed() {
             let replacement = regex.replacementString(
                 for: match,
                 in: source,
                 offset: 0,
-                template: replaceField.stringValue
+                template: template
             )
-            storage.replaceCharacters(in: match.range, with: replacement)
+            result.replaceCharacters(in: match.range, with: replacement)
+        }
+        applyReplaceAll(result as String, originalLength: text.length)
+    }
+
+    private func applyReplaceAll(_ replacement: String, originalLength: Int) {
+        let fullRange = NSRange(location: 0, length: originalLength)
+        textView.breakUndoCoalescing()
+        guard let storage = textView.textStorage,
+              textView.shouldChangeText(in: fullRange, replacementString: replacement) else {
+            return
         }
 
+        storage.replaceCharacters(in: fullRange, with: replacement)
         textView.didChangeText()
+        textView.breakUndoCoalescing()
         textView.setSelectedRange(NSRange(location: 0, length: 0))
+        panel.makeFirstResponder(textView)
         refreshFindHighlights()
     }
 
@@ -1366,7 +1417,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func configureStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.title = "TBT"
+        item.button?.title = appName
         item.button?.toolTip = "\(appName) - Option+M"
 
         let menu = NSMenu()
