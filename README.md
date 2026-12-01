@@ -1,18 +1,24 @@
 # ☑ optm
 
-macOS の常駐ミニテキストエディタです。`Option+M` でエディタを表示します。このテキストエディタはメールの下書きや手順書のちょっとしたメモが様々なテキストエディタ（それは時に IDE であることもある！）に散らばり、PC のシャットダウン時に「保存しますか」「いいえ」「いいえ」「いいえ」を連打しなくてはならない苦痛を解消するために開発されました。私はこのエディタのヘッダに存在するかわいいチェックボックスを気に入っています。
+English | [日本語](README.ja.md)
 
-## インストール
+optm is a tiny macOS text editor that lives in the menu bar. Press `Option+M` to bring it up.
+
+I built it to put an end to the pain of having my email drafts and quick notes for how-to guides scattered across various text editors (sometimes even an IDE!), only to spend every shutdown clicking “No,” “No,” “No” in response to “Do you want to save?”
+
+I’m particularly fond of the cute little checkbox in the editor’s header.
+
+## Installation
 
 ```sh
 brew install --cask inabajunmr/tap/optm
 ```
 
-## 使い方
+## Usage
 
-- `Option+M`: エディタの表示/非表示
-- `Command+F`: Find
-- ヘッダにチェックを入れるとエディタが表示され続けます
-- 保存はできません
-- タブはありません
-- ペインはありません
+- `Option+M` shows or hides the editor.
+- `Command+F` opens Find.
+- Check the box in the header to keep the editor visible.
+- Text stays in memory until the app quits.
+- No tabs.
+- No split panes.
