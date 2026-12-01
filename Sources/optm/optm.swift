@@ -54,7 +54,10 @@ private final class OverlayPanel: NSPanel {
         pinButton.imagePosition = .imageOnly
         pinButton.image = pinStateImage(isPinned: false, pointSize: 18)
         pinButton.alternateImage = pinStateImage(isPinned: true, pointSize: 18)
-        pinButton.toolTip = "Pin window"
+        // NSButton matches Shift through the uppercase key equivalent.
+        pinButton.keyEquivalent = "P"
+        pinButton.keyEquivalentModifierMask = [.command]
+        pinButton.toolTip = "Pin window (⇧⌘P)"
         pinButton.setAccessibilityRole(.checkBox)
         pinButton.setAccessibilityLabel("Pin window")
         pinButton.translatesAutoresizingMaskIntoConstraints = false
