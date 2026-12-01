@@ -19,6 +19,6 @@ brew install --cask inabajunmr/tap/optm
 - `Option+M` shows or hides the editor.
 - `Command+F` opens Find.
 - Check the box in the header to keep the editor visible.
-- Text stays in memory until the app quits.
+- You can't save your text.
 - No tabs.
 - No split panes.
