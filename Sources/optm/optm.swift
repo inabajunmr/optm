@@ -24,9 +24,10 @@ private final class OverlayPanel: NSPanel {
     private let resizeEdgeWidth: CGFloat = 4
     private let roundedCornerInset: CGFloat = 6
     private let resizeCornerLength: CGFloat = 16
+    private let pinButton = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     private var resizeTrackingAreas: [NSTrackingArea] = []
     private var appliedResizeCursor: NSCursor?
-    private var titleBarMouseDown: (location: NSPoint, allowsDrag: Bool)?
+    private var titleBarMouseDown: NSPoint?
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
@@ -36,24 +37,57 @@ private final class OverlayPanel: NSPanel {
         orderOut(sender)
     }
 
+    func configurePinButton(in header: NSView) {
+        let symbolSize = NSImage.SymbolConfiguration(pointSize: 18, weight: .medium)
+        pinButton.target = self
+        pinButton.action = #selector(updatePinning(_:))
+        pinButton.state = isPinned ? .on : .off
+        pinButton.isBordered = false
+        pinButton.imagePosition = .imageOnly
+        pinButton.image = NSImage(systemSymbolName: "square", accessibilityDescription: nil)?
+            .withSymbolConfiguration(symbolSize)
+        pinButton.alternateImage = NSImage(systemSymbolName: "checkmark.square.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(symbolSize)
+        pinButton.toolTip = "Pin window"
+        pinButton.setAccessibilityRole(.checkBox)
+        pinButton.setAccessibilityLabel("Pin window")
+        pinButton.translatesAutoresizingMaskIntoConstraints = false
+        updatePinButtonAppearance()
+
+        header.addSubview(pinButton)
+        NSLayoutConstraint.activate([
+            pinButton.centerXAnchor.constraint(equalTo: header.centerXAnchor),
+            pinButton.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            pinButton.widthAnchor.constraint(equalToConstant: 26),
+            pinButton.heightAnchor.constraint(equalToConstant: 22)
+        ])
+    }
+
+    @objc private func updatePinning(_ sender: NSButton) {
+        hidesOnDeactivate = sender.state != .on
+        updatePinButtonAppearance()
+    }
+
+    private func updatePinButtonAppearance() {
+        pinButton.contentTintColor = isPinned ? .controlAccentColor : .labelColor
+        pinButton.setAccessibilityValue(NSNumber(value: pinButton.state.rawValue))
+    }
+
     override func sendEvent(_ event: NSEvent) {
         let location: NSPoint
         switch event.type {
         case .leftMouseDown:
             titleBarMouseDown = nil
             let location = event.locationInWindow
-            guard isTitleBar(at: location) else {
+            guard isTitleBar(at: location),
+                  !pinButton.bounds.contains(pinButton.convert(location, from: nil)) else {
                 super.sendEvent(event)
                 return
             }
 
-            titleBarMouseDown = (location, event.clickCount != 2)
+            titleBarMouseDown = location
             if !isKeyWindow {
                 makeKeyAndOrderFront(nil)
-            }
-            if event.clickCount == 2 {
-                hidesOnDeactivate.toggle()
-                title = isPinned ? "\(appName) (Pinned)" : appName
             }
             return
         case .leftMouseDragged:
@@ -62,11 +96,9 @@ private final class OverlayPanel: NSPanel {
                 return
             }
 
-            if mouseDown.allowsDrag {
-                let location = event.locationInWindow
-                let pointer = event.window?.convertPoint(toScreen: location) ?? location
-                setFrameOrigin(NSPoint(x: pointer.x - mouseDown.location.x, y: pointer.y - mouseDown.location.y))
-            }
+            let location = event.locationInWindow
+            let pointer = event.window?.convertPoint(toScreen: location) ?? location
+            setFrameOrigin(NSPoint(x: pointer.x - mouseDown.x, y: pointer.y - mouseDown.y))
             return
         case .leftMouseUp where titleBarMouseDown != nil:
             titleBarMouseDown = nil
@@ -398,7 +430,7 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
     private var incrementalSearchAnchor = 0
 
     override init() {
-        let style: NSWindow.StyleMask = [.titled, .resizable]
+        let style: NSWindow.StyleMask = [.titled, .resizable, .fullSizeContentView]
         let frame = NSRect(x: 0, y: 0, width: windowWidth, height: windowHeight)
         panel = OverlayPanel(
             contentRect: OverlayPanel.contentRect(forFrameRect: frame, styleMask: style),
@@ -460,6 +492,8 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
 
     private func configureWindow() {
         panel.title = appName
+        panel.titleVisibility = .hidden
+        panel.titlebarAppearsTransparent = true
         panel.isReleasedWhenClosed = false
         panel.delegate = self
         panel.level = .floating
@@ -481,7 +515,7 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
         let editorTextColor = NSColor(calibratedWhite: 0.08, alpha: 1.0)
         let editorFont = NSFont.monospacedSystemFont(ofSize: 15, weight: .regular)
         let textInset: CGFloat = 12
-        let editorSize = panel.contentRect(forFrameRect: panel.frame).size
+        let editorSize = panel.contentLayoutRect.size
         let paragraphStyle = NSMutableParagraphStyle()
         paragraphStyle.lineBreakMode = .byCharWrapping
 
@@ -538,10 +572,15 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
 
         configureFindBar()
 
+        let header = NSVisualEffectView()
+        header.translatesAutoresizingMaskIntoConstraints = false
+        header.material = .titlebar
+        header.blendingMode = .behindWindow
+        panel.configurePinButton(in: header)
+
         let contentView = NSView()
         contentView.translatesAutoresizingMaskIntoConstraints = false
-        contentView.wantsLayer = true
-        contentView.layer?.backgroundColor = editorBackgroundColor.cgColor
+        contentView.addSubview(header)
         contentView.addSubview(findBar)
         contentView.addSubview(scrollView)
         panel.contentView = contentView
@@ -551,9 +590,13 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
         self.findBarHeightConstraint = findBarHeightConstraint
 
         NSLayoutConstraint.activate([
+            header.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            header.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            header.topAnchor.constraint(equalTo: contentView.topAnchor),
+            header.bottomAnchor.constraint(equalTo: contentView.safeAreaLayoutGuide.topAnchor),
             findBar.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             findBar.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            findBar.topAnchor.constraint(equalTo: contentView.topAnchor),
+            findBar.topAnchor.constraint(equalTo: header.bottomAnchor),
             findBarHeightConstraint,
             scrollView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
@@ -1167,7 +1210,7 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
         if let storedPosition = UserDefaults.standard.string(forKey: windowPositionKey) {
             let topLeft = NSPointFromString(storedPosition)
             let frame = panel.frame
-            let headerHeight = frame.maxY - panel.contentRect(forFrameRect: frame).maxY
+            let headerHeight = frame.height - panel.contentLayoutRect.maxY
             let headerFrame = NSRect(
                 x: topLeft.x,
                 y: topLeft.y - headerHeight,
@@ -1525,7 +1568,16 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
 
 }
 
-private let app = NSApplication.shared
-private let delegate = AppDelegate()
-app.delegate = delegate
-app.run()
+@main
+private enum Optm {
+    @MainActor
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+
+        withExtendedLifetime(delegate) {
+            app.run()
+        }
+    }
+}
