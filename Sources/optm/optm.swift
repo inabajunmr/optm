@@ -4,6 +4,12 @@ import ServiceManagement
 
 private let appName = "optm"
 
+private func pinStateImage(isPinned: Bool, pointSize: CGFloat) -> NSImage? {
+    let symbolName = isPinned ? "checkmark.square.fill" : "square"
+    return NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
+        .withSymbolConfiguration(.init(pointSize: pointSize, weight: .medium))
+}
+
 private func fourCharacterCode(_ string: String) -> OSType {
     precondition(string.utf8.count == 4)
 
@@ -15,6 +21,8 @@ private func fourCharacterCode(_ string: String) -> OSType {
 }
 
 private final class OverlayPanel: NSPanel {
+    static let initiallyPinned = false
+
     private static let topLeftResizeCursor = makeCornerResizeCursor(isLeft: true)
     private static let topRightResizeCursor = makeCornerResizeCursor(isLeft: false)
     private static let topResizeCursor = makeVerticalResizeCursor(isTop: true)
@@ -32,22 +40,20 @@ private final class OverlayPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
     var isPinned: Bool { !hidesOnDeactivate }
+    var onPinStateChange: ((Bool) -> Void)?
 
     override func cancelOperation(_ sender: Any?) {
         orderOut(sender)
     }
 
     func configurePinButton(in header: NSView) {
-        let symbolSize = NSImage.SymbolConfiguration(pointSize: 18, weight: .medium)
         pinButton.target = self
         pinButton.action = #selector(updatePinning(_:))
         pinButton.state = isPinned ? .on : .off
         pinButton.isBordered = false
         pinButton.imagePosition = .imageOnly
-        pinButton.image = NSImage(systemSymbolName: "square", accessibilityDescription: nil)?
-            .withSymbolConfiguration(symbolSize)
-        pinButton.alternateImage = NSImage(systemSymbolName: "checkmark.square.fill", accessibilityDescription: nil)?
-            .withSymbolConfiguration(symbolSize)
+        pinButton.image = pinStateImage(isPinned: false, pointSize: 18)
+        pinButton.alternateImage = pinStateImage(isPinned: true, pointSize: 18)
         pinButton.toolTip = "Pin window"
         pinButton.setAccessibilityRole(.checkBox)
         pinButton.setAccessibilityLabel("Pin window")
@@ -66,6 +72,7 @@ private final class OverlayPanel: NSPanel {
     @objc private func updatePinning(_ sender: NSButton) {
         hidesOnDeactivate = sender.state != .on
         updatePinButtonAppearance()
+        onPinStateChange?(isPinned)
     }
 
     private func updatePinButtonAppearance() {
@@ -497,7 +504,7 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
         panel.isReleasedWhenClosed = false
         panel.delegate = self
         panel.level = .floating
-        panel.hidesOnDeactivate = true
+        panel.hidesOnDeactivate = !OverlayPanel.initiallyPinned
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.hasShadow = true
         // OverlayPanel handles title bar clicks and drags so AppKit cannot also fill the window.
@@ -1337,7 +1344,13 @@ private final class HotKeyController {
 }
 
 private final class AppDelegate: NSObject, NSApplicationDelegate {
-    private lazy var editorController = EditorController()
+    private lazy var editorController: EditorController = {
+        let controller = EditorController()
+        controller.panel.onPinStateChange = { [weak self] isPinned in
+            self?.updateStatusItem(isPinned: isPinned)
+        }
+        return controller
+    }()
     private lazy var hotKeyController = HotKeyController { [weak self] in
         self?.editorController.toggle()
     }
@@ -1459,9 +1472,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func configureStatusItem() {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.title = appName
-        item.button?.toolTip = "\(appName) - Option+M"
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.imagePosition = .imageOnly
 
         let menu = NSMenu()
         menu.addItem(withTitle: "Show Editor", action: #selector(showEditor(_:)), keyEquivalent: "")
@@ -1471,6 +1483,18 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         item.menu = menu
 
         statusItem = item
+        updateStatusItem(isPinned: OverlayPanel.initiallyPinned)
+    }
+
+    private func updateStatusItem(isPinned: Bool) {
+        guard let button = statusItem?.button else { return }
+
+        let image = pinStateImage(isPinned: isPinned, pointSize: 15)
+        image?.isTemplate = true
+        let state = isPinned ? "Pinned" : "Unpinned"
+        button.image = image
+        button.setAccessibilityLabel("\(appName), \(state)")
+        button.toolTip = "\(appName) (\(state)) - Option+M"
     }
 
     private func makeMainMenu() -> NSMenu {
