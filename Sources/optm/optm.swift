@@ -260,7 +260,7 @@ private final class OverlayPanel: NSPanel {
     }
 }
 
-private final class WrappingTextView: NSTextView {
+private final class WrappingTextView: NSTextView, NSTextStorageDelegate {
     private var observedClipView: NSClipView?
     private var isSyncingFrame = false
 
@@ -289,6 +289,25 @@ private final class WrappingTextView: NSTextView {
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         syncTextContainerWidth()
+    }
+
+    func textStorage(
+        _ storage: NSTextStorage,
+        willProcessEditing editedMask: NSTextStorageEditActions,
+        range editedRange: NSRange,
+        changeInLength delta: Int
+    ) {
+        guard editedMask.contains(.editedCharacters), editedRange.length > 0 else { return }
+
+        // New text can inherit kerning from the character just before it.
+        storage.removeAttribute(.kern, range: editedRange)
+
+        // Prevent Japanese commas and full stops from changing width when more text is typed.
+        let text = storage.string as NSString
+        for index in editedRange.location..<NSMaxRange(editedRange)
+            where (0x3001...0x3002).contains(text.character(at: index)) {
+            storage.addAttribute(.kern, value: 0, range: NSRange(location: index, length: 1))
+        }
     }
 
     override func insertBacktab(_ sender: Any?) {
@@ -577,6 +596,7 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
         textView.delegate = self
+        textView.textStorage?.delegate = textView
 
         scrollView.documentView = textView
 
