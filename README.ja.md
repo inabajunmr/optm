@@ -10,6 +10,7 @@ macOS の常駐ミニテキストエディタです。`Option+M` でエディタ
 
 ```sh
 brew install --cask inabajunmr/tap/optm
+open -a optm
 ```
 
 ## 使い方

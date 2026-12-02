@@ -14,6 +14,7 @@ I’m particularly fond of the cute little checkbox in the editor’s header.
 
 ```sh
 brew install --cask inabajunmr/tap/optm
+open -a optm
 ```
 
 ## Usage
