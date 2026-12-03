@@ -260,6 +260,74 @@ private final class OverlayPanel: NSPanel {
     }
 }
 
+private final class WhitespaceLayoutManager: NSLayoutManager {
+    private static let markedCharacters = CharacterSet.newlines.union(CharacterSet(charactersIn: "\u{3000}"))
+    private static let markerColor = NSColor(calibratedWhite: 0.52, alpha: 1.0)
+    private static let newlineMarker = NSAttributedString(
+        string: "↵",
+        attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: markerColor]
+    )
+
+    override func drawGlyphs(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
+        super.drawGlyphs(forGlyphRange: glyphsToShow, at: origin)
+        guard glyphsToShow.length > 0, let textStorage,
+              let container = textContainer(forGlyphAt: glyphsToShow.location, effectiveRange: nil) else { return }
+
+        let text = textStorage.mutableString
+        let visibleCharacters = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
+        let end = NSMaxRange(visibleCharacters)
+        var remaining = visibleCharacters
+        let spaceMarkers = NSBezierPath()
+
+        while remaining.length > 0 {
+            let mark = text.rangeOfCharacter(from: Self.markedCharacters, range: remaining)
+            guard mark.location != NSNotFound else { break }
+            remaining = NSRange(location: NSMaxRange(mark), length: end - NSMaxRange(mark))
+
+            let glyph = glyphIndexForCharacter(at: mark.location)
+            guard NSLocationInRange(glyph, glyphsToShow) else { continue }
+
+            switch text.character(at: mark.location) {
+            case 0x3000:
+                let glyphRange = NSRange(location: glyph, length: 1)
+                enumerateEnclosingRects(
+                    forGlyphRange: glyphRange,
+                    withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
+                    in: container
+                ) { rect, _ in
+                    let side = min(8, rect.width - 1)
+                    guard side > 0 else { return }
+                    spaceMarkers.appendRect(NSRect(
+                        x: origin.x + rect.midX - side / 2,
+                        y: origin.y + rect.midY - side / 2,
+                        width: side,
+                        height: side
+                    ))
+                }
+            case 0x000A where mark.location > 0 && text.character(at: mark.location - 1) == 0x000D:
+                // A CRLF pair gets one marker, at the carriage return.
+                continue
+            default:
+                let line = lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+                let usedRect = lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil)
+                let endX = line.minX + location(forGlyphAt: glyph).x
+                let size = Self.newlineMarker.size()
+                let offset = endX < usedRect.midX ? -size.width - 1 : 1
+                Self.newlineMarker.draw(at: NSPoint(
+                    x: origin.x + endX + offset,
+                    y: origin.y + line.midY - size.height / 2
+                ))
+            }
+        }
+
+        NSGraphicsContext.saveGraphicsState()
+        Self.markerColor.setStroke()
+        spaceMarkers.lineWidth = 1
+        spaceMarkers.stroke()
+        NSGraphicsContext.restoreGraphicsState()
+    }
+}
+
 private final class WrappingTextView: NSTextView, NSTextStorageDelegate {
     private var observedClipView: NSClipView?
     private var isSyncingFrame = false
@@ -556,6 +624,7 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
         scrollView.backgroundColor = editorBackgroundColor
         scrollView.borderType = .noBorder
 
+        textView.textContainer?.replaceLayoutManager(WhitespaceLayoutManager())
         textView.frame = NSRect(origin: .zero, size: editorSize)
         textView.translatesAutoresizingMaskIntoConstraints = true
         textView.autoresizingMask = [.width]
