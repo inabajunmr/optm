@@ -608,12 +608,14 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
     let panel: OverlayPanel
     let textView: WrappingTextView
 
+    private let headerFlashView = NSView()
     private let findBar = NSView()
     private let findField = NSSearchField()
     private let replaceField = NSTextField()
     private let regexButton = NSButton(checkboxWithTitle: "Regex", target: nil, action: nil)
     private var findBarHeightConstraint: NSLayoutConstraint?
     private var incrementalSearchAnchor = 0
+    private var isFlashingHeader = false
 
     override init() {
         let style: NSWindow.StyleMask = [.titled, .resizable, .fullSizeContentView]
@@ -646,10 +648,30 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
     }
 
     func toggle() {
-        if panel.isVisible && (panel.isPinned || NSApp.isActive) {
+        if panel.isPinned {
+            if !panel.isVisible {
+                show()
+            }
+            flashHeader()
+        } else if panel.isVisible && NSApp.isActive {
             hide()
         } else {
             show()
+        }
+    }
+
+    private func flashHeader() {
+        guard !isFlashingHeader else { return }
+        isFlashingHeader = true
+        headerFlashView.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.28).cgColor
+        Task { @MainActor [weak self, headerFlashView] in
+            for _ in 0..<3 {
+                headerFlashView.isHidden = false
+                try? await Task.sleep(for: .milliseconds(50))
+                headerFlashView.isHidden = true
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            self?.isFlashingHeader = false
         }
     }
 
@@ -764,6 +786,11 @@ private final class EditorController: NSObject, NSWindowDelegate, NSTextFieldDel
         header.translatesAutoresizingMaskIntoConstraints = false
         header.material = .titlebar
         header.blendingMode = .behindWindow
+        headerFlashView.frame = header.bounds
+        headerFlashView.autoresizingMask = [.width, .height]
+        headerFlashView.wantsLayer = true
+        headerFlashView.isHidden = true
+        header.addSubview(headerFlashView)
         panel.configurePinButton(in: header)
 
         let contentView = NSView()
@@ -1533,7 +1560,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         return controller
     }()
     private lazy var hotKeyController = HotKeyController { [weak self] in
-        self?.editorController.toggle()
+        self?.toggleEditor(nil)
     }
 
     private var statusItem: NSStatusItem?
@@ -1592,6 +1619,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func showEditor(_ sender: Any?) {
         editorController.show()
+    }
+
+    @objc private func toggleEditor(_ sender: Any?) {
+        editorController.toggle()
     }
 
     @objc private func hideEditor(_ sender: Any?) {
@@ -1691,10 +1722,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu(title: appName)
         root.submenu = menu
 
-        let showItem = NSMenuItem(title: "Show Editor", action: #selector(showEditor(_:)), keyEquivalent: "m")
-        showItem.keyEquivalentModifierMask = [.option]
-        showItem.target = self
-        menu.addItem(showItem)
+        let toggleItem = NSMenuItem(title: "Toggle Editor", action: #selector(toggleEditor(_:)), keyEquivalent: "m")
+        toggleItem.keyEquivalentModifierMask = [.option]
+        toggleItem.target = self
+        menu.addItem(toggleItem)
 
         menu.addItem(.separator())
         menu.addItem(withTitle: "Hide \(appName)", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
