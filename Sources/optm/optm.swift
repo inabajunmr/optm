@@ -378,6 +378,48 @@ private final class WrappingTextView: NSTextView, NSTextStorageDelegate {
         }
     }
 
+    override func insertTab(_ sender: Any?) {
+        guard isEditable, let storage = textStorage else {
+            super.insertTab(sender)
+            return
+        }
+
+        let text = storage.string as NSString
+        let selections = selectedRanges.map(\.rangeValue)
+        let spansLines = selections.contains { selection in
+            let start = NSRange(location: selection.location, length: 0)
+            let end = NSRange(location: NSMaxRange(selection), length: 0)
+            return text.lineRange(for: start).location != text.lineRange(for: end).location
+        }
+        guard spansLines else {
+            super.insertTab(sender)
+            return
+        }
+
+        var lineStarts = IndexSet()
+        for selection in selections {
+            let lines = text.lineRange(for: selection)
+            lineStarts.insert(lines.location)
+            text.enumerateSubstrings(in: lines, options: [.byLines, .substringNotRequired]) { _, line, _, _ in
+                lineStarts.insert(line.location)
+            }
+        }
+
+        let ranges = lineStarts.map { NSValue(range: NSRange(location: $0, length: 0)) }
+        let updatedSelections = selections.map { selection in
+            let start = selection.location
+            let end = NSMaxRange(selection)
+            if selection.length == 0 {
+                let caret = start + lineStarts.count(in: 0..<(start + 1))
+                return NSValue(range: NSRange(location: caret, length: 0))
+            }
+            let startAfterEdit = start + lineStarts.count(in: 0..<start)
+            let endAfterEdit = end + lineStarts.count(in: 0..<end)
+            return NSValue(range: NSRange(location: startAfterEdit, length: endAfterEdit - startAfterEdit))
+        }
+        replaceIndentation(in: storage, ranges: ranges, with: "\t", selecting: updatedSelections)
+    }
+
     override func insertBacktab(_ sender: Any?) {
         guard isEditable, let storage = textStorage else {
             super.insertBacktab(sender)
@@ -386,7 +428,6 @@ private final class WrappingTextView: NSTextView, NSTextStorageDelegate {
 
         let text = storage.string as NSString
         let selections = selectedRanges.map(\.rangeValue)
-        let affinity = selectionAffinity
         var indentation = IndexSet()
 
         for selection in selections {
@@ -411,26 +452,38 @@ private final class WrappingTextView: NSTextView, NSTextStorageDelegate {
         guard !indentation.isEmpty else { return }
 
         let ranges = indentation.rangeView.map { NSValue(range: NSRange($0)) }
-        breakUndoCoalescing()
-        guard shouldChangeText(inRanges: ranges, replacementStrings: Array(repeating: "", count: ranges.count)) else {
-            return
-        }
-
-        storage.beginEditing()
-        for range in ranges.reversed() {
-            storage.deleteCharacters(in: range.rangeValue)
-        }
-        storage.endEditing()
-        didChangeText()
-        breakUndoCoalescing()
-
         let updatedSelections = selections.map { selection in
             let end = NSMaxRange(selection)
             let startAfterEdit = selection.location - indentation.count(in: 0..<selection.location)
             let endAfterEdit = end - indentation.count(in: 0..<end)
             return NSValue(range: NSRange(location: startAfterEdit, length: endAfterEdit - startAfterEdit))
         }
-        setSelectedRanges(updatedSelections, affinity: affinity, stillSelecting: false)
+        replaceIndentation(in: storage, ranges: ranges, with: "", selecting: updatedSelections)
+    }
+
+    private func replaceIndentation(
+        in storage: NSTextStorage,
+        ranges: [NSValue],
+        with replacement: String,
+        selecting selections: [NSValue]
+    ) {
+        let affinity = selectionAffinity
+        breakUndoCoalescing()
+        guard shouldChangeText(
+            inRanges: ranges,
+            replacementStrings: Array(repeating: replacement, count: ranges.count)
+        ) else {
+            return
+        }
+
+        storage.beginEditing()
+        for range in ranges.reversed() {
+            storage.replaceCharacters(in: range.rangeValue, with: replacement)
+        }
+        storage.endEditing()
+        didChangeText()
+        breakUndoCoalescing()
+        setSelectedRanges(selections, affinity: affinity, stillSelecting: false)
     }
 
     private func observeClipViewIfNeeded() {
