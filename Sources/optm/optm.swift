@@ -378,6 +378,40 @@ private final class WrappingTextView: NSTextView, NSTextStorageDelegate {
         }
     }
 
+    override func insertNewline(_ sender: Any?) {
+        let range = rangeForUserTextChange
+        guard range.location != NSNotFound, !isFieldEditor, !hasMarkedText(), let storage = textStorage else {
+            super.insertNewline(sender)
+            return
+        }
+
+        let text = storage.string as NSString
+        let lineStart = text.lineRange(for: NSRange(location: range.location, length: 0)).location
+        var indentationEnd = lineStart
+        while indentationEnd < range.location {
+            let character = text.character(at: indentationEnd)
+            guard character == 0x20 || character == 0x09 else { break }
+            indentationEnd += 1
+        }
+
+        guard indentationEnd > lineStart else {
+            super.insertNewline(sender)
+            return
+        }
+
+        let indentation = NSRange(location: lineStart, length: indentationEnd - lineStart)
+        let replacement = "\n" + text.substring(with: indentation)
+        let caret = NSRange(location: range.location + replacement.utf16.count, length: 0)
+        if replaceText(
+            in: storage,
+            ranges: [NSValue(range: range)],
+            with: replacement,
+            selecting: [NSValue(range: caret)]
+        ) {
+            scrollRangeToVisible(selectedRange())
+        }
+    }
+
     override func insertTab(_ sender: Any?) {
         guard isEditable, let storage = textStorage else {
             super.insertTab(sender)
@@ -417,7 +451,7 @@ private final class WrappingTextView: NSTextView, NSTextStorageDelegate {
             let endAfterEdit = end + lineStarts.count(in: 0..<end)
             return NSValue(range: NSRange(location: startAfterEdit, length: endAfterEdit - startAfterEdit))
         }
-        replaceIndentation(in: storage, ranges: ranges, with: "\t", selecting: updatedSelections)
+        replaceText(in: storage, ranges: ranges, with: "\t", selecting: updatedSelections)
     }
 
     override func insertBacktab(_ sender: Any?) {
@@ -458,22 +492,23 @@ private final class WrappingTextView: NSTextView, NSTextStorageDelegate {
             let endAfterEdit = end - indentation.count(in: 0..<end)
             return NSValue(range: NSRange(location: startAfterEdit, length: endAfterEdit - startAfterEdit))
         }
-        replaceIndentation(in: storage, ranges: ranges, with: "", selecting: updatedSelections)
+        replaceText(in: storage, ranges: ranges, with: "", selecting: updatedSelections)
     }
 
-    private func replaceIndentation(
+    @discardableResult
+    private func replaceText(
         in storage: NSTextStorage,
         ranges: [NSValue],
         with replacement: String,
         selecting selections: [NSValue]
-    ) {
+    ) -> Bool {
         let affinity = selectionAffinity
         breakUndoCoalescing()
         guard shouldChangeText(
             inRanges: ranges,
             replacementStrings: Array(repeating: replacement, count: ranges.count)
         ) else {
-            return
+            return false
         }
 
         storage.beginEditing()
@@ -484,6 +519,7 @@ private final class WrappingTextView: NSTextView, NSTextStorageDelegate {
         didChangeText()
         breakUndoCoalescing()
         setSelectedRanges(selections, affinity: affinity, stillSelecting: false)
+        return true
     }
 
     private func observeClipViewIfNeeded() {
